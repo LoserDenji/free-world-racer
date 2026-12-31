@@ -474,7 +474,6 @@ async function boot(): Promise<void> {
   // Camera
   // ---------------------------------------------------------------------------
   const cam = {
-    yaw: 0,
     pos: new THREE.Vector3(),
     look: new THREE.Vector3(),
     fov: 58,
@@ -507,16 +506,11 @@ async function boot(): Promise<void> {
       const targetFov = 60 + speedN * 11;
 
       if (cam.snap || forceSnap) {
-        cam.yaw = targetYaw;
         cam.pos.set(desiredX, desiredY, desiredZ);
         cam.look.set(lookX, lookY, lookZ);
         cam.fov = targetFov;
         cam.snap = false;
       } else {
-        let dy = targetYaw - cam.yaw;
-        dy = Math.atan2(Math.sin(dy), Math.cos(dy));
-        cam.yaw += dy * (1 - Math.exp(-4.2 * dt));
-
         const kp = 1 - Math.exp(-5.5 * dt);
         cam.pos.x += (desiredX - cam.pos.x) * kp;
         cam.pos.y += (desiredY - cam.pos.y) * kp;
@@ -604,15 +598,20 @@ async function boot(): Promise<void> {
   // Touch buttons mirror the keyboard controls on phones and tablets.
   const activePointers = new Map<number, TouchKey>();
 
-  function setTouchKey(key: TouchKey, on: boolean): void {
-    touchState[key] = on;
-    const btn = document.querySelector<HTMLButtonElement>(`[data-touch="${key}"]`);
-    btn?.classList.toggle('active', on);
+  // Recompute every touch control from the set of active pointers so that a
+  // control stays on while any finger is still on its button.
+  function syncTouchState(): void {
+    (Object.keys(touchState) as TouchKey[]).forEach((key) => {
+      const on = [...activePointers.values()].includes(key);
+      touchState[key] = on;
+      const btn = document.querySelector<HTMLButtonElement>(`[data-touch="${key}"]`);
+      btn?.classList.toggle('active', on);
+    });
   }
 
   function resetTouch(): void {
     activePointers.clear();
-    (Object.keys(touchState) as TouchKey[]).forEach((k) => setTouchKey(k, false));
+    syncTouchState();
   }
 
   function updateTouchUi(): void {
@@ -626,12 +625,12 @@ async function boot(): Promise<void> {
     btn.addEventListener('pointerdown', (e) => {
       e.preventDefault();
       activePointers.set(e.pointerId, key);
-      setTouchKey(key, true);
+      syncTouchState();
     });
     const release = (e: PointerEvent): void => {
       if (!activePointers.has(e.pointerId)) return;
       activePointers.delete(e.pointerId);
-      setTouchKey(key, false);
+      syncTouchState();
     };
     btn.addEventListener('pointerup', release);
     btn.addEventListener('pointercancel', release);
@@ -639,10 +638,9 @@ async function boot(): Promise<void> {
   });
 
   const releasePointer = (e: PointerEvent): void => {
-    const key = activePointers.get(e.pointerId);
-    if (key) {
+    if (activePointers.has(e.pointerId)) {
       activePointers.delete(e.pointerId);
-      setTouchKey(key, false);
+      syncTouchState();
     }
   };
   window.addEventListener('pointerup', releasePointer);

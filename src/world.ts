@@ -167,7 +167,7 @@ export function buildWorld(scene: THREE.Scene, track: Track, world: RAPIER.World
     return -0.22 + w * hill;
   };
 
-  const terrain = (() => {
+  (() => {
     const size = 2600;
     const seg = 168;
     const geo = new THREE.PlaneGeometry(size, size, seg, seg);
@@ -226,7 +226,6 @@ export function buildWorld(scene: THREE.Scene, track: Track, world: RAPIER.World
     scene.add(mesh);
     return mesh;
   })();
-  void terrain;
 
   // ---------------------------------------------------------------------------
   // Distant mountains
