@@ -1,0 +1,214 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#141018" />
+    <meta
+      name="description"
+      content="Free World Racer: a golden-hour 3D car game built with Three.js and Rapier. One road, one car, one follow camera."
+    />
+    <title>Free World Racer — Coastline Circuit</title>
+  </head>
+  <body>
+    <div id="app">
+      <canvas id="game" aria-label="Free World Racer 3D game view"></canvas>
+      <div class="screen-shade" aria-hidden="true"></div>
+
+      <div id="hud" class="hud is-hidden" aria-live="off">
+        <div class="hud-left panel">
+          <div class="lap-row">
+            <span class="label">Lap</span>
+            <span class="lap-value"><b id="hud-lap">1</b><i>/</i><span id="hud-laps">3</span></span>
+          </div>
+          <div class="stat-grid">
+            <div><span class="label">Best</span><span class="value mono" id="hud-best">--:--.--</span></div>
+            <div><span class="label">Last</span><span class="value mono" id="hud-last">--:--.--</span></div>
+          </div>
+        </div>
+
+        <div class="hud-center">
+          <span class="label">Race time</span>
+          <div class="timer mono" id="hud-time">00:00.00</div>
+          <div class="sectors" aria-label="Lap progress">
+            <span class="sector" data-sector="0"></span>
+            <span class="sector" data-sector="1"></span>
+            <span class="sector" data-sector="2"></span>
+            <span class="sector-flag" aria-hidden="true"></span>
+          </div>
+        </div>
+
+        <div class="hud-keys">
+          <span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> Drive</span>
+          <span><kbd>Space</kbd> Drift</span>
+          <span><kbd>R</kbd> Reset</span>
+          <span><kbd>P</kbd> Pause</span>
+        </div>
+
+        <div class="hud-right">
+          <div class="gauge">
+            <svg viewBox="0 0 220 220" aria-hidden="true">
+              <defs>
+                <linearGradient id="gauge-gradient" x1="0%" y1="100%" x2="100%" y2="0%">
+                  <stop offset="0%" stop-color="#ffb648" />
+                  <stop offset="55%" stop-color="#ff6a2b" />
+                  <stop offset="100%" stop-color="#ff3d2e" />
+                </linearGradient>
+              </defs>
+              <circle class="gauge-track" cx="110" cy="110" r="88" transform="rotate(135 110 110)" />
+              <circle id="gauge-fill" class="gauge-fill" cx="110" cy="110" r="88" transform="rotate(135 110 110)" />
+            </svg>
+            <div class="gauge-readout">
+              <div class="speed mono" id="hud-speed">0</div>
+              <div class="unit">km/h</div>
+              <div class="gear">Gear <b id="hud-gear">N</b></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div id="touch" class="touch is-hidden" aria-label="Touch controls">
+        <div class="touch-steer">
+          <button class="tbtn tbtn-steer" data-touch="left" type="button" aria-label="Steer left">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 4l-8 8 8 8" /></svg>
+          </button>
+          <button class="tbtn tbtn-steer" data-touch="right" type="button" aria-label="Steer right">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4l8 8-8 8" /></svg>
+          </button>
+        </div>
+        <div class="touch-pedals">
+          <button class="tbtn tbtn-drift" data-touch="drift" type="button" aria-label="Handbrake drift">Drift</button>
+          <button class="tbtn tbtn-brake" data-touch="brake" type="button" aria-label="Brake or reverse">Brake</button>
+          <button class="tbtn tbtn-gas" data-touch="gas" type="button" aria-label="Accelerate">Gas</button>
+        </div>
+        <div class="touch-util">
+          <button id="touch-reset" class="tutil" type="button" aria-label="Reset car to track">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.6-5.9" /><path d="M4 4v5h5" /></svg>
+          </button>
+          <button id="touch-pause" class="tutil" type="button" aria-label="Pause race">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14M16 5v14" /></svg>
+          </button>
+        </div>
+      </div>
+
+      <div id="wrong-way" class="wrong-way is-hidden" role="alert">
+        Wrong way
+        <span>Turn around</span>
+      </div>
+
+      <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+      <section id="menu" class="menu is-hidden" aria-label="Main menu">
+        <div class="menu-content">
+          <div class="eyebrow">
+            <span class="eyebrow-line"></span>
+            Coastline Circuit
+            <span class="eyebrow-dot"></span>
+            3 Laps
+          </div>
+          <h1 class="title"><span>Free World</span><em>Racer</em></h1>
+          <p class="lede">One road. One car. A golden-hour sprint around the island.</p>
+          <div class="menu-actions">
+            <button id="btn-start" class="btn btn-primary" type="button">
+              <span>Start race</span>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M5 12h14M13 6l6 6-6 6" />
+              </svg>
+            </button>
+            <span class="hint">or press <kbd>Enter</kbd></span>
+          </div>
+          <div class="touch-hint" aria-hidden="true">
+            <span><b>◀ ▶</b> Steer</span>
+            <span><b>Gas</b> Accelerate</span>
+            <span><b>Brake</b> Slow / Reverse</span>
+            <span><b>Drift</b> Slide</span>
+          </div>
+          <div class="controls" aria-label="Controls">
+            <div class="control">
+              <div class="keys"><kbd>W</kbd><span class="or">or</span><kbd>↑</kbd></div>
+              <span>Accelerate</span>
+            </div>
+            <div class="control">
+              <div class="keys"><kbd>S</kbd><span class="or">or</span><kbd>↓</kbd></div>
+              <span>Brake / Reverse</span>
+            </div>
+            <div class="control">
+              <div class="keys"><kbd>A</kbd><kbd>D</kbd><span class="or">or</span><kbd>←</kbd><kbd>→</kbd></div>
+              <span>Steer</span>
+            </div>
+            <div class="control">
+              <div class="keys"><kbd>Space</kbd></div>
+              <span>Handbrake drift</span>
+            </div>
+          </div>
+        </div>
+        <div class="menu-stats">
+          <div><span class="label">Track</span><b id="menu-track-length">1.19 km</b></div>
+          <div><span class="label">Corners</span><b id="menu-corners">6</b></div>
+          <div><span class="label">Laps</span><b>3</b></div>
+        </div>
+        <div class="credit">Three.js graphics · Rapier physics · R to reset · P to pause</div>
+      </section>
+
+      <div id="countdown" class="countdown is-hidden" aria-live="assertive">
+        <span id="countdown-number">3</span>
+      </div>
+
+      <div id="paused" class="modal is-hidden" role="dialog" aria-modal="true" aria-label="Paused">
+        <div class="card">
+          <div class="eyebrow">Take a breath</div>
+          <h2>Paused</h2>
+          <div class="modal-actions">
+            <button id="btn-resume" class="btn btn-primary" type="button">Resume</button>
+            <button id="btn-restart-pause" class="btn btn-ghost" type="button">Restart race</button>
+          </div>
+          <p class="hint">Press <kbd>P</kbd> to resume</p>
+        </div>
+      </div>
+
+      <div id="results" class="modal is-hidden" role="dialog" aria-modal="true" aria-label="Race results">
+        <div class="card results-card">
+          <div class="eyebrow"><span class="eyebrow-line"></span>Coastline Circuit</div>
+          <h2>Race complete</h2>
+          <div class="result-total">
+            <span class="label">Total time</span>
+            <b class="mono" id="result-total">00:00.00</b>
+          </div>
+          <div class="result-stats">
+            <div>
+              <span class="label">Best lap</span>
+              <b class="mono" id="result-best">--:--.--</b>
+            </div>
+            <div>
+              <span class="label">Top speed</span>
+              <b class="mono"><span id="result-top">0</span> <small>km/h</small></b>
+            </div>
+          </div>
+          <ol class="lap-list" id="result-laps"></ol>
+          <div class="modal-actions">
+            <button id="btn-again" class="btn btn-primary" type="button">
+              <span>Race again</span>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M5 12h14M13 6l6 6-6 6" />
+              </svg>
+            </button>
+          </div>
+          <p class="hint">Press <kbd>Enter</kbd> to race again</p>
+        </div>
+      </div>
+
+      <div id="fatal" class="fatal is-hidden" role="alert">
+        <div>
+          <strong>Free World Racer could not start.</strong><br />
+          <span id="fatal-message">Your browser needs WebGL 2 and WebAssembly.</span>
+        </div>
+      </div>
+
+      <div id="loading" class="loading">
+        <div class="spinner"></div>
+        <span>Warming up the engine…</span>
+      </div>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
