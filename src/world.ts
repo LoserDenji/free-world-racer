@@ -4,9 +4,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { Track, WALL_OFFSET } from './track';
 
 export interface WorldEnvironment {
-  sun: THREE.DirectionalLight;
-  sunDirection: THREE.Vector3;
-  update(camera: THREE.Camera, carPosition: THREE.Vector3, dt: number): void;
+  update(camera: THREE.Camera, _carPosition: THREE.Vector3, _dt: number): void;
   setGateLights(mode: 'off' | 'count' | 'go'): void;
 }
 
@@ -62,25 +60,22 @@ function fbm(x: number, y: number, octaves: number): number {
 }
 
 export function buildWorld(scene: THREE.Scene, track: Track, world: RAPIER.World): WorldEnvironment {
-  const SUN_DIRECTION = new THREE.Vector3(-0.62, 0.4, -0.66).normalize();
-
   // ---------------------------------------------------------------------------
   // Sky
   // ---------------------------------------------------------------------------
-  scene.background = new THREE.Color('#f1c39b');
-  scene.fog = new THREE.Fog(0xf1c39b, 290, 1650);
+  scene.background = new THREE.Color('#02040a');
+  scene.fog = new THREE.FogExp2(0x050814, 0.006);
 
-  const skyGeo = new THREE.SphereGeometry(2500, 40, 20);
+  // Deep midnight gradient. No sun disc and no warm glow.
+  const skyGeo = new THREE.SphereGeometry(2500, 32, 16);
   const skyMat = new THREE.ShaderMaterial({
     side: THREE.BackSide,
     depthWrite: false,
     fog: false,
     uniforms: {
-      topColor: { value: new THREE.Color('#1f66dd') },
-      horizonColor: { value: new THREE.Color('#ffcc98') },
-      hazeColor: { value: new THREE.Color('#e7ad86') },
-      sunColor: { value: new THREE.Color('#ffd9a0') },
-      sunDir: { value: SUN_DIRECTION.clone() },
+      zenithColor: { value: new THREE.Color('#070d24') },
+      midColor: { value: new THREE.Color('#040814') },
+      horizonColor: { value: new THREE.Color('#010206') },
     },
     vertexShader: /* glsl */ `
       varying vec3 vDir;
@@ -91,24 +86,16 @@ export function buildWorld(scene: THREE.Scene, track: Track, world: RAPIER.World
       }
     `,
     fragmentShader: /* glsl */ `
-      uniform vec3 topColor;
+      uniform vec3 zenithColor;
+      uniform vec3 midColor;
       uniform vec3 horizonColor;
-      uniform vec3 hazeColor;
-      uniform vec3 sunColor;
-      uniform vec3 sunDir;
       varying vec3 vDir;
 
       void main() {
         vec3 dir = normalize(vDir);
         float h = clamp(dir.y, 0.0, 1.0);
-        float horizonMix = pow(1.0 - h, 7.0);
-        vec3 col = mix(topColor, horizonColor, horizonMix);
-
-        float sd = max(dot(dir, sunDir), 0.0);
-        col += sunColor * (pow(sd, 5.0) * 0.2 + pow(sd, 48.0) * 0.5);
-        col += sunColor * smoothstep(0.9991, 0.9996, sd) * 4.0;
-
-        col = mix(col, hazeColor, smoothstep(0.0, -0.16, dir.y));
+        vec3 col = mix(horizonColor, midColor, smoothstep(0.0, 0.16, h));
+        col = mix(col, zenithColor, smoothstep(0.16, 0.7, h));
         gl_FragColor = vec4(col, 1.0);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
@@ -121,29 +108,60 @@ export function buildWorld(scene: THREE.Scene, track: Track, world: RAPIER.World
   sky.name = 'sky';
   scene.add(sky);
 
+  // Stars: one Points object near the sky dome edge. Fades near the horizon.
+  {
+    const rng = makeRng(9001);
+    const COUNT = 420;
+    const positions = new Float32Array(COUNT * 3);
+    const colors = new Float32Array(COUNT * 3);
+    const c = new THREE.Color();
+    for (let i = 0; i < COUNT; i++) {
+      // Distribute mostly in the upper sky.
+      const y = 0.06 + rng() * 0.94;
+      const r = Math.sqrt(1 - y * y);
+      const a = rng() * TAU;
+      const R = 2400;
+      positions[i * 3] = Math.cos(a) * r * R;
+      positions[i * 3 + 1] = y * R;
+      positions[i * 3 + 2] = Math.sin(a) * r * R;
+      // Cool white with a little variation; dimmer near the horizon.
+      const b = (0.35 + rng() * 0.65) * smoothstep(0.04, 0.28, y);
+      const warm = rng() * 0.12;
+      c.setRGB(b * (1 - warm), b * (1 - warm * 0.3), b);
+      colors[i * 3] = c.r;
+      colors[i * 3 + 1] = c.g;
+      colors[i * 3 + 2] = c.b;
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    const mat = new THREE.PointsMaterial({
+      size: 3.2,
+      sizeAttenuation: false,
+      vertexColors: true,
+      transparent: true,
+      opacity: 0.9,
+      depthWrite: false,
+      fog: false,
+    });
+    const stars = new THREE.Points(geo, mat);
+    stars.renderOrder = -9;
+    stars.frustumCulled = false;
+    stars.name = 'stars';
+    sky.add(stars);
+  }
+
   // ---------------------------------------------------------------------------
-  // Lights
+  // Lights (night)
   // ---------------------------------------------------------------------------
-  const hemi = new THREE.HemisphereLight(0xa8cbff, 0x6d5a44, 0.9);
+  const hemi = new THREE.HemisphereLight(0x445566, 0x0a0a0f, 1.0);
   scene.add(hemi);
 
-  const sun = new THREE.DirectionalLight(0xffd4a4, 2.9);
-  sun.castShadow = true;
-  sun.shadow.mapSize.set(2048, 2048);
-  sun.shadow.camera.left = -68;
-  sun.shadow.camera.right = 68;
-  sun.shadow.camera.top = 68;
-  sun.shadow.camera.bottom = -68;
-  sun.shadow.camera.near = 20;
-  sun.shadow.camera.far = 420;
-  sun.shadow.bias = -0.00035;
-  sun.shadow.normalBias = 0.035;
-  sun.shadow.camera.updateProjectionMatrix();
-  scene.add(sun);
-  scene.add(sun.target);
+  const ambient = new THREE.AmbientLight(0x666666, 1.2);
+  scene.add(ambient);
 
   // ---------------------------------------------------------------------------
-  // Terrain
+  // Terrain height (used for placement only; no visible terrain mesh)
   // ---------------------------------------------------------------------------
   const heightAt = (x: number, z: number): number => {
     const d = track.distanceTo(x, z);
@@ -167,154 +185,6 @@ export function buildWorld(scene: THREE.Scene, track: Track, world: RAPIER.World
     return -0.22 + w * hill;
   };
 
-  (() => {
-    const size = 2600;
-    const seg = 168;
-    const geo = new THREE.PlaneGeometry(size, size, seg, seg);
-    geo.rotateX(-Math.PI / 2);
-    const pos = geo.attributes.position as THREE.BufferAttribute;
-    const colors = new Float32Array(pos.count * 3);
-
-    const grassLow = new THREE.Color('#608b4d');
-    const grassDeep = new THREE.Color('#3f6c45');
-    const grassWarm = new THREE.Color('#9a9a58');
-    const rockDark = new THREE.Color('#6c6763');
-    const rock = new THREE.Color('#938678');
-    const snow = new THREE.Color('#eef1f3');
-    const tmp = new THREE.Color();
-
-    for (let i = 0; i < pos.count; i++) {
-      const x = pos.getX(i);
-      const z = pos.getZ(i);
-      const h = heightAt(x, z);
-      pos.setY(i, h);
-
-      const patch = clamp(fbm(x * 0.013 + 5.1, z * 0.013 - 2.3, 3) * 1.35 - 0.18, 0, 1);
-      const n = fbm(x * 0.034 + 1.2, z * 0.034 - 7.4, 2);
-      if (h < 14) {
-        tmp.copy(grassLow).lerp(grassDeep, patch * 0.85).lerp(grassWarm, n * 0.22);
-      } else if (h < 58) {
-        tmp.copy(grassLow).lerp(grassWarm, clamp((h - 14) / 34, 0, 1) * 0.8);
-        tmp.lerp(grassDeep, patch * 0.65).lerp(grassWarm, n * 0.22);
-      } else if (h < 96) {
-        tmp.copy(rockDark).lerp(rock, clamp((h - 58) / 36, 0, 1));
-        tmp.lerp(grassWarm, n * 0.16);
-      } else {
-        tmp.copy(rock);
-      }
-      const snowMix = smoothstep(93, 109, h + (n - 0.5) * 5);
-      tmp.lerp(snow, snowMix);
-
-      colors[i * 3] = tmp.r;
-      colors[i * 3 + 1] = tmp.g;
-      colors[i * 3 + 2] = tmp.b;
-    }
-
-    geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-    geo.computeVertexNormals();
-    geo.computeBoundingSphere();
-
-    const mat = new THREE.MeshStandardMaterial({
-      vertexColors: true,
-      roughness: 0.98,
-      metalness: 0,
-      flatShading: true,
-    });
-    const mesh = new THREE.Mesh(geo, mat);
-    mesh.receiveShadow = true;
-    mesh.name = 'terrain';
-    scene.add(mesh);
-    return mesh;
-  })();
-
-  // ---------------------------------------------------------------------------
-  // Distant mountains
-  // ---------------------------------------------------------------------------
-  {
-    const rng = makeRng(4242);
-    const mountainColors = ['#4c5d86', '#575e8b', '#655a87', '#44577f', '#5c6188'];
-    const snowMat = new THREE.MeshStandardMaterial({
-      color: 0xeef1f4,
-      roughness: 0.95,
-      flatShading: true,
-    });
-    const count = 11;
-    for (let k = 0; k < count; k++) {
-      const angle = (k / count) * TAU + (rng() - 0.5) * 0.36 + 0.35;
-      const radius = 790 + rng() * 190;
-      const x = Math.cos(angle) * radius;
-      const z = Math.sin(angle) * radius;
-      const h = 190 + rng() * 170;
-      const r = 160 + rng() * 80;
-      const baseY = heightAt(x, z) - 28;
-
-      const mountain = new THREE.Group();
-      mountain.position.set(x, 0, z);
-      mountain.rotation.y = rng() * TAU;
-
-      const bodyMat = new THREE.MeshStandardMaterial({
-        color: mountainColors[k % mountainColors.length],
-        roughness: 0.95,
-        flatShading: true,
-      });
-      const body = new THREE.Mesh(new THREE.ConeGeometry(r, h, 7, 4, false), bodyMat);
-      body.position.y = baseY + h / 2;
-      mountain.add(body);
-
-      const capH = h * 0.37;
-      const cap = new THREE.Mesh(new THREE.ConeGeometry(r * 0.37 * 1.03, capH + 1.5, 7, 1, false), snowMat);
-      cap.position.y = baseY + h * 0.63 + (capH + 1.5) / 2 - 0.6;
-      mountain.add(cap);
-
-      scene.add(mountain);
-    }
-  }
-
-  // ---------------------------------------------------------------------------
-  // Clouds
-  // ---------------------------------------------------------------------------
-  const cloudLayer = new THREE.Group();
-  scene.add(cloudLayer);
-  {
-    const cloudMat = new THREE.MeshStandardMaterial({
-      color: 0xfff1e3,
-      roughness: 1,
-      metalness: 0,
-      flatShading: false,
-      transparent: true,
-      opacity: 0.95,
-      fog: false,
-      emissive: 0x9a7868,
-      emissiveIntensity: 0.7,
-    });
-    const makeCloud = (seed: number): THREE.BufferGeometry => {
-      const rng = makeRng(seed);
-      const parts: THREE.BufferGeometry[] = [];
-      const puffs = 5 + Math.floor(rng() * 2);
-      for (let i = 0; i < puffs; i++) {
-        const p = new THREE.IcosahedronGeometry(1, 1);
-        const s = 0.8 + rng() * 0.7;
-        p.scale(s * 1.35, s * 0.7, s);
-        p.translate((i - puffs / 2) * 1.35 + (rng() - 0.5), (rng() - 0.3) * 0.5, (rng() - 0.5) * 1.2);
-        parts.push(p);
-      }
-      return mergeGeometries(parts, false)!;
-    };
-    const clouds = [makeCloud(11), makeCloud(22), makeCloud(33)];
-    const rng = makeRng(777);
-    for (let i = 0; i < 10; i++) {
-      const angle = rng() * TAU;
-      const radius = 1000 + rng() * 650;
-      const mesh = new THREE.Mesh(clouds[i % clouds.length], cloudMat);
-      mesh.position.set(Math.cos(angle) * radius, 250 + rng() * 260, Math.sin(angle) * radius);
-      const s = 46 + rng() * 32;
-      mesh.scale.set(s * 1.2, s * 0.72, s);
-      mesh.rotation.y = rng() * TAU;
-      cloudLayer.add(mesh);
-    }
-  }
-
-  // ---------------------------------------------------------------------------
   // Trees and rocks (instanced)
   // ---------------------------------------------------------------------------
   {
@@ -334,7 +204,7 @@ export function buildWorld(scene: THREE.Scene, track: Track, world: RAPIER.World
     const pineTrunkMat = new THREE.MeshStandardMaterial({ color: 0x5c4331, roughness: 0.95, flatShading: true });
     const pineFoliageMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.92, flatShading: true });
     const pineColors = ['#2e693c', '#38763f', '#43803f', '#2a5b3b', '#4e8a45'];
-    const PINES = 470;
+    const PINES = 145;
 
     const pineFoliage = new THREE.InstancedMesh(pineFoliageGeo, pineFoliageMat, PINES);
     const pineTrunks = new THREE.InstancedMesh(pineTrunkGeo, pineTrunkMat, PINES);
@@ -402,7 +272,7 @@ export function buildWorld(scene: THREE.Scene, track: Track, world: RAPIER.World
     const roundFoliageGeo = mergeGeometries(roundParts, false)!;
     const roundFoliageMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.92, flatShading: true });
     const roundColors = ['#6d953d', '#80a040', '#5e8a3a', '#8ca649', '#527f3c'];
-    const ROUND = 285;
+    const ROUND = 95;
     const roundFoliage = new THREE.InstancedMesh(roundFoliageGeo, roundFoliageMat, ROUND);
     const roundTrunks = new THREE.InstancedMesh(roundTrunkGeo, pineTrunkMat, ROUND);
     roundFoliage.castShadow = true;
@@ -773,14 +643,8 @@ export function buildWorld(scene: THREE.Scene, track: Track, world: RAPIER.World
   const off = new THREE.Color(0x000000);
 
   return {
-    sun,
-    sunDirection: SUN_DIRECTION,
-    update(camera, carPosition, dt) {
+    update(camera, _carPosition, _dt) {
       sky.position.copy(camera.position);
-      cloudLayer.rotation.y += dt * 0.002;
-      sun.position.copy(carPosition).addScaledVector(SUN_DIRECTION, 190);
-      sun.target.position.copy(carPosition);
-      sun.target.updateMatrixWorld();
     },
     setGateLights(mode) {
       for (const mat of gateLights) {

@@ -113,10 +113,9 @@ async function boot(): Promise<void> {
   });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   renderer.setSize(window.innerWidth, window.innerHeight, false);
-  renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = THREE.PCFShadowMap;
+  renderer.shadowMap.enabled = false;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.05;
+  renderer.toneMappingExposure = 1.1;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
 
   const scene = new THREE.Scene();
@@ -125,7 +124,7 @@ async function boot(): Promise<void> {
   const pmrem = new THREE.PMREMGenerator(renderer);
   const envRT = pmrem.fromScene(new RoomEnvironment(), 0.04);
   scene.environment = envRT.texture;
-  scene.environmentIntensity = 0.5;
+  scene.environmentIntensity = 0.08;
   pmrem.dispose();
 
   const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
@@ -142,6 +141,222 @@ async function boot(): Promise<void> {
   menuTrackLength.textContent = `${(track.length / 1000).toFixed(2)} km`;
   menuCorners.textContent = String(track.corners.length);
   $('hud-laps').textContent = String(TOTAL_LAPS);
+
+  // ---------------------------------------------------------------------------
+  // Ambient occlusion post-processing targets
+  // ---------------------------------------------------------------------------
+  const AO_SAMPLES = 16;
+  const aoKernel: THREE.Vector3[] = [];
+  for (let i = 0; i < AO_SAMPLES; i++) {
+    const v = new THREE.Vector3(Math.random() * 2 - 1, Math.random() * 2 - 1, Math.random());
+    v.normalize();
+    const scale = i / AO_SAMPLES;
+    v.multiplyScalar(0.1 + 0.9 * scale * scale);
+    aoKernel.push(v);
+  }
+
+  type AOTargets = {
+    sceneTarget: THREE.WebGLRenderTarget;
+    aoTarget: THREE.WebGLRenderTarget;
+    blurTarget: THREE.WebGLRenderTarget;
+    rw: number;
+    rh: number;
+    aoW: number;
+    aoH: number;
+  };
+
+  const makeAOTargets = (w: number, h: number): AOTargets => {
+    const pr = Math.min(window.devicePixelRatio || 1, 2);
+    const rw = Math.max(1, Math.floor(w * pr));
+    const rh = Math.max(1, Math.floor(h * pr));
+    const sceneTarget = new THREE.WebGLRenderTarget(rw, rh, {
+      minFilter: THREE.LinearFilter,
+      magFilter: THREE.LinearFilter,
+      format: THREE.RGBAFormat,
+      depthTexture: new THREE.DepthTexture(rw, rh, THREE.UnsignedIntType),
+    });
+    const aoW = Math.max(1, Math.floor(rw * 0.5));
+    const aoH = Math.max(1, Math.floor(rh * 0.5));
+    const aoTarget = new THREE.WebGLRenderTarget(aoW, aoH, {
+      minFilter: THREE.LinearFilter,
+      magFilter: THREE.LinearFilter,
+      format: THREE.RGBAFormat,
+    });
+    const blurTarget = new THREE.WebGLRenderTarget(aoW, aoH, {
+      minFilter: THREE.LinearFilter,
+      magFilter: THREE.LinearFilter,
+      format: THREE.RGBAFormat,
+    });
+    return { sceneTarget, aoTarget, blurTarget, rw, rh, aoW, aoH };
+  };
+
+  const disposeAOTargets = (t: AOTargets): void => {
+    t.sceneTarget.dispose();
+    t.aoTarget.dispose();
+    t.blurTarget.dispose();
+  };
+
+  let aoTargets = makeAOTargets(window.innerWidth, window.innerHeight);
+
+  const quadCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+  const quadGeo = new THREE.PlaneGeometry(2, 2);
+
+  const ssaoMaterial = new THREE.ShaderMaterial({
+    uniforms: {
+      tDepth: { value: aoTargets.sceneTarget.depthTexture },
+      cameraInverse: { value: camera.projectionMatrixInverse },
+      cameraProj: { value: camera.projectionMatrix },
+      cameraNear: { value: camera.near },
+      cameraFar: { value: camera.far },
+      depthSize: { value: new THREE.Vector2(aoTargets.rw, aoTargets.rh) },
+      kernel: { value: aoKernel },
+      radius: { value: 1.6 },
+      bias: { value: 0.05 },
+      intensity: { value: 0.7 },
+    },
+    vertexShader: /* glsl */ `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = vec4(position.xy, 0.0, 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform sampler2D tDepth;
+      uniform mat4 cameraInverse;
+      uniform mat4 cameraProj;
+      uniform float cameraNear;
+      uniform float cameraFar;
+      uniform vec2 depthSize;
+      uniform vec3 kernel[16];
+      uniform float radius;
+      uniform float bias;
+      uniform float intensity;
+      varying vec2 vUv;
+
+      float perspectiveDepthToViewZ(float depth) {
+        return (cameraNear * cameraFar) / ((cameraFar - cameraNear) * depth - cameraFar);
+      }
+
+      vec3 viewPosFromUV(vec2 uv) {
+        float d = texture2D(tDepth, uv).r;
+        vec4 ndc = vec4(uv * 2.0 - 1.0, d * 2.0 - 1.0, 1.0);
+        vec4 v = cameraInverse * ndc;
+        return v.xyz / v.w;
+      }
+
+      void main() {
+        float depth = texture2D(tDepth, vUv).r;
+        if (depth >= 0.9999) { gl_FragColor = vec4(1.0); return; }
+        vec3 viewPos = viewPosFromUV(vUv);
+        vec3 normal;
+        {
+          vec2 texel = 1.0 / depthSize;
+          vec3 r = viewPosFromUV(vUv + vec2(texel.x, 0.0));
+          vec3 u = viewPosFromUV(vUv + vec2(0.0, texel.y));
+          normal = normalize(cross(r - viewPos, u - viewPos));
+        }
+        float rand = fract(sin(dot(vUv * 100.0, vec2(12.9898, 78.233))) * 43758.5453);
+        float angle = rand * 6.2831853;
+        vec3 randomVec = vec3(cos(angle), sin(angle), 0.0);
+        vec3 tangent = normalize(randomVec - normal * dot(randomVec, normal));
+        vec3 bitangent = cross(normal, tangent);
+        mat3 tbn = mat3(tangent, bitangent, normal);
+
+        float occlusion = 0.0;
+        for (int i = 0; i < 16; i++) {
+          vec3 samplePos = viewPos + tbn * (kernel[i] * radius);
+          vec4 offset = cameraProj * vec4(samplePos, 1.0);
+          offset.xy /= offset.w;
+          offset.xy = offset.xy * 0.5 + 0.5;
+          if (offset.x < 0.0 || offset.x > 1.0 || offset.y < 0.0 || offset.y > 1.0) continue;
+          float sampleDepthTex = texture2D(tDepth, offset.xy).r;
+          float sampleViewZ = perspectiveDepthToViewZ(sampleDepthTex);
+          float rangeCheck = smoothstep(0.0, 1.0, radius / abs(viewPos.z - sampleViewZ));
+          if (sampleViewZ > samplePos.z + bias) {
+            occlusion += rangeCheck;
+          }
+        }
+        float ao = 1.0 - (occlusion / 16.0) * intensity;
+        ao = clamp(ao, 0.0, 1.0);
+        gl_FragColor = vec4(ao, ao, ao, 1.0);
+      }
+    `,
+    depthWrite: false,
+    depthTest: false,
+  });
+
+  const blurMaterial = new THREE.ShaderMaterial({
+    uniforms: {
+      tAO: { value: aoTargets.aoTarget.texture },
+      tDepth: { value: aoTargets.sceneTarget.depthTexture },
+      direction: { value: new THREE.Vector2(1, 0) },
+      depthSize: { value: new THREE.Vector2(aoTargets.rw, aoTargets.rh) },
+    },
+    vertexShader: /* glsl */ `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = vec4(position.xy, 0.0, 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform sampler2D tAO;
+      uniform sampler2D tDepth;
+      uniform vec2 direction;
+      uniform vec2 depthSize;
+      varying vec2 vUv;
+      void main() {
+        float centerDepth = texture2D(tDepth, vUv).r;
+        float result = 0.0;
+        float wsum = 0.0;
+        for (int i = -2; i <= 2; i++) {
+          vec2 off = direction * float(i);
+          vec2 suv = vUv + off;
+          float d = texture2D(tDepth, suv).r;
+          float w = (abs(d - centerDepth) < 0.01) ? (1.0 - abs(float(i)) / 3.0) : 0.0;
+          if (w <= 0.0) continue;
+          result += texture2D(tAO, suv).r * w;
+          wsum += w;
+        }
+        float ao = (wsum > 0.001) ? (result / wsum) : texture2D(tAO, vUv).r;
+        gl_FragColor = vec4(ao, ao, ao, 1.0);
+      }
+    `,
+    depthWrite: false,
+    depthTest: false,
+  });
+
+  const compositeMaterial = new THREE.ShaderMaterial({
+    uniforms: {
+      tColor: { value: aoTargets.sceneTarget.texture },
+      tAO: { value: aoTargets.aoTarget.texture },
+      strength: { value: 0.45 },
+    },
+    vertexShader: /* glsl */ `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = vec4(position.xy, 0.0, 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform sampler2D tColor;
+      uniform sampler2D tAO;
+      uniform float strength;
+      varying vec2 vUv;
+      void main() {
+        vec3 color = texture2D(tColor, vUv).rgb;
+        float ao = texture2D(tAO, vUv).r;
+        float factor = mix(1.0, ao, strength);
+        gl_FragColor = vec4(color * factor, 1.0);
+      }
+    `,
+    depthWrite: false,
+    depthTest: false,
+  });
+
+  const quad = new THREE.Mesh(quadGeo, ssaoMaterial);
 
   // ---------------------------------------------------------------------------
   // Game state
@@ -722,6 +937,14 @@ async function boot(): Promise<void> {
     renderer.setSize(w, h, false);
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
+    disposeAOTargets(aoTargets);
+    aoTargets = makeAOTargets(w, h);
+    ssaoMaterial.uniforms.tDepth.value = aoTargets.sceneTarget.depthTexture;
+    ssaoMaterial.uniforms.depthSize.value.set(aoTargets.rw, aoTargets.rh);
+    blurMaterial.uniforms.tDepth.value = aoTargets.sceneTarget.depthTexture;
+    blurMaterial.uniforms.depthSize.value.set(aoTargets.rw, aoTargets.rh);
+    compositeMaterial.uniforms.tColor.value = aoTargets.sceneTarget.texture;
+    compositeMaterial.uniforms.tAO.value = aoTargets.aoTarget.texture;
   }
   window.addEventListener('resize', onResize);
 
@@ -782,7 +1005,44 @@ async function boot(): Promise<void> {
     updateCamera(dt, false);
     env.update(camera, car.position, dt);
     updateHud();
+
+    // Render the scene into a buffer so ambient occlusion can read its depth.
+    renderer.setRenderTarget(aoTargets.sceneTarget);
+    renderer.clear();
     renderer.render(scene, camera);
+
+    // Ambient occlusion at half resolution.
+    ssaoMaterial.uniforms.tDepth.value = aoTargets.sceneTarget.depthTexture;
+    ssaoMaterial.uniforms.depthSize.value.set(aoTargets.rw, aoTargets.rh);
+    ssaoMaterial.uniforms.cameraInverse.value = camera.projectionMatrixInverse;
+    ssaoMaterial.uniforms.cameraProj.value = camera.projectionMatrix;
+    ssaoMaterial.uniforms.cameraNear.value = camera.near;
+    ssaoMaterial.uniforms.cameraFar.value = camera.far;
+    quad.material = ssaoMaterial;
+    renderer.setRenderTarget(aoTargets.aoTarget);
+    renderer.render(quad, quadCam);
+
+    // Blur horizontally.
+    blurMaterial.uniforms.tAO.value = aoTargets.aoTarget.texture;
+    blurMaterial.uniforms.tDepth.value = aoTargets.sceneTarget.depthTexture;
+    blurMaterial.uniforms.depthSize.value.set(aoTargets.rw, aoTargets.rh);
+    blurMaterial.uniforms.direction.value.set(1 / aoTargets.aoW, 0);
+    quad.material = blurMaterial;
+    renderer.setRenderTarget(aoTargets.blurTarget);
+    renderer.render(quad, quadCam);
+
+    // Blur vertically.
+    blurMaterial.uniforms.tAO.value = aoTargets.blurTarget.texture;
+    blurMaterial.uniforms.direction.value.set(0, 1 / aoTargets.aoH);
+    renderer.setRenderTarget(aoTargets.aoTarget);
+    renderer.render(quad, quadCam);
+
+    // Composite AO over the scene and present.
+    compositeMaterial.uniforms.tColor.value = aoTargets.sceneTarget.texture;
+    compositeMaterial.uniforms.tAO.value = aoTargets.aoTarget.texture;
+    quad.material = compositeMaterial;
+    renderer.setRenderTarget(null);
+    renderer.render(quad, quadCam);
   }
 
   // Dev-only inspection helpers for local smoke tests. Stripped from production builds.

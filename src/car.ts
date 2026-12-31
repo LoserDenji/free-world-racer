@@ -413,6 +413,20 @@ export class Car {
       g.add(flare);
     }
 
+    // Headlights: two spotlights attached to the car so they follow it.
+    // Each points slightly down to form a bright pool on the road.
+    for (const x of [-0.55, 0.55]) {
+      const light = new THREE.SpotLight(0xfff2d8, 220, 120, 0.45, 0.5, 1.0);
+      light.decay = 1.1;
+      light.position.set(x, 0.28, 2.0);
+      const target = new THREE.Object3D();
+      light.add(target);
+      target.position.set(0, -0.35, 8);
+      light.target = target;
+      light.castShadow = false;
+      g.add(light);
+    }
+
     // Wheels.
     const tireGeo = new THREE.CylinderGeometry(WHEEL_RADIUS, WHEEL_RADIUS, 0.3, 24);
     tireGeo.rotateZ(Math.PI / 2);
