@@ -636,6 +636,153 @@ export function buildWorld(scene: THREE.Scene, track: Track, world: RAPIER.World
   }
 
   // ---------------------------------------------------------------------------
+  // Trackside spectators: small groups behind the barriers that bounce and wave.
+  // They are instanced so the whole crowd costs only four draw calls.
+  // ---------------------------------------------------------------------------
+  interface Spectator {
+    x: number;
+    y: number;
+    z: number;
+    yaw: number;
+    phase: number;
+    /** 0 to 1, rises while the car is close so the crowd cheers louder. */
+    cheer: number;
+  }
+  const spectators: Spectator[] = [];
+  let spectatorTime = 0;
+  let spectatorLegs!: THREE.InstancedMesh;
+  let spectatorBodies!: THREE.InstancedMesh;
+  let spectatorHeads!: THREE.InstancedMesh;
+  let spectatorArms!: THREE.InstancedMesh;
+
+  {
+    const rng = makeRng(5521);
+    const L = track.length;
+    const anchors: { s: number; side: 1 | -1; count: number }[] = [
+      // Big groups along the start straight.
+      { s: 4, side: 1, count: 7 },
+      { s: 4, side: -1, count: 7 },
+      { s: L - 4, side: 1, count: 7 },
+      { s: L - 4, side: -1, count: 7 },
+      { s: L - 18, side: 1, count: 5 },
+      { s: L - 18, side: -1, count: 5 },
+      { s: L - 32, side: 1, count: 5 },
+      { s: L - 32, side: -1, count: 5 },
+    ];
+    // Fans crowd the outside of each corner.
+    for (const corner of track.corners) {
+      if (corner.s > 30 && corner.s < L - 45) {
+        anchors.push({ s: corner.s - 16, side: corner.outerSide, count: 5 });
+        anchors.push({ s: corner.s + 16, side: corner.outerSide, count: 5 });
+      }
+    }
+    // Smaller groups on the straights between corners.
+    for (let s = 70; s < L - 60; s += 95) {
+      if (track.corners.some((c) => Math.abs(c.s - s) < 28)) continue;
+      anchors.push({ s, side: rng() > 0.5 ? 1 : -1, count: 4 + Math.floor(rng() * 3) });
+    }
+
+    for (const g of anchors) {
+      for (let k = 0; k < g.count; k++) {
+        const s = (((g.s + (rng() - 0.5) * 5) % L) + L) % L;
+        const lateral = g.side * (10.5 + rng() * 2.4);
+        const [x, , z] = track.pointAtS(s, lateral);
+        const f = track.frameAtS(s);
+        spectators.push({
+          x,
+          y: heightAt(x, z),
+          z,
+          yaw: Math.atan2(f.x - x, f.z - z),
+          phase: rng() * TAU,
+          cheer: 0,
+        });
+      }
+    }
+
+    const N = spectators.length;
+    const bodyColors = [0xff3df2, 0x33f5ff, 0x8b5cff, 0xffb43d, 0x5dffb0, 0xff5a7a, 0xffe14a, 0x7db2ff];
+    const skinColors = [0xf1c7a2, 0xd9a173, 0xa8714c, 0x8a5a3a, 0xe8b98f];
+    const armColors = [0x33f5ff, 0xff3df2, 0xffe14a, 0x5dffb0, 0xffffff];
+
+    const legGeo = new THREE.BoxGeometry(0.36, 0.52, 0.24).translate(0, 0.26, 0);
+    const bodyGeo = new THREE.BoxGeometry(0.48, 0.66, 0.3).translate(0, 0.85, 0);
+    const headGeo = new THREE.SphereGeometry(0.17, 8, 6).translate(0, 1.38, 0);
+    const armGeo = new THREE.BoxGeometry(0.1, 0.52, 0.1).translate(0, 0.26, 0);
+
+    const legMat = new THREE.MeshStandardMaterial({ color: 0x181a24, roughness: 0.85 });
+    const bodyMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.6 });
+    const headMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.7 });
+    const armMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+
+    spectatorLegs = new THREE.InstancedMesh(legGeo, legMat, N);
+    spectatorBodies = new THREE.InstancedMesh(bodyGeo, bodyMat, N);
+    spectatorHeads = new THREE.InstancedMesh(headGeo, headMat, N);
+    spectatorArms = new THREE.InstancedMesh(armGeo, armMat, N * 2);
+    spectatorLegs.name = 'spectator-legs';
+    spectatorBodies.name = 'spectator-bodies';
+    spectatorHeads.name = 'spectator-heads';
+    spectatorArms.name = 'spectator-arms';
+    for (const mesh of [spectatorLegs, spectatorBodies, spectatorHeads, spectatorArms]) {
+      mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      mesh.frustumCulled = false;
+    }
+
+    const color = new THREE.Color();
+    for (let i = 0; i < N; i++) {
+      spectatorBodies.setColorAt(i, color.setHex(bodyColors[Math.floor(rng() * bodyColors.length)]));
+      spectatorHeads.setColorAt(i, color.setHex(skinColors[Math.floor(rng() * skinColors.length)]));
+      const armColor = armColors[Math.floor(rng() * armColors.length)];
+      spectatorArms.setColorAt(i * 2, color.setHex(armColor));
+      spectatorArms.setColorAt(i * 2 + 1, color.setHex(armColor));
+    }
+    for (const mesh of [spectatorBodies, spectatorHeads, spectatorArms]) {
+      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    }
+    scene.add(spectatorLegs, spectatorBodies, spectatorHeads, spectatorArms);
+  }
+
+  const spectatorDummy = new THREE.Object3D();
+  spectatorDummy.rotation.order = 'YXZ';
+
+  function updateSpectators(carPosition: THREE.Vector3, dt: number): void {
+    spectatorTime += dt;
+    const t = spectatorTime;
+    for (let i = 0; i < spectators.length; i++) {
+      const sp = spectators[i];
+      const near = Math.hypot(sp.x - carPosition.x, sp.z - carPosition.z) < 42 ? 1 : 0;
+      sp.cheer += (near - sp.cheer) * (1 - Math.exp(-3 * dt));
+
+      const bounce = Math.abs(Math.sin(t * (3.5 + sp.cheer * 5) + sp.phase)) * (0.04 + sp.cheer * 0.26);
+      spectatorDummy.position.set(sp.x, sp.y + bounce, sp.z);
+      spectatorDummy.rotation.set(0, sp.yaw + Math.sin(t * 1.3 + sp.phase) * 0.12, 0);
+      spectatorDummy.updateMatrix();
+      spectatorLegs.setMatrixAt(i, spectatorDummy.matrix);
+      spectatorBodies.setMatrixAt(i, spectatorDummy.matrix);
+      spectatorHeads.setMatrixAt(i, spectatorDummy.matrix);
+
+      const cosYaw = Math.cos(sp.yaw);
+      const sinYaw = Math.sin(sp.yaw);
+      for (let k = 0; k < 2; k++) {
+        const side = k === 0 ? -1 : 1;
+        const swing = Math.sin(t * (5 + sp.cheer * 7) + sp.phase + k * 1.9);
+        const lift = 2.15 + sp.cheer * 0.35 + swing * (0.14 + sp.cheer * 0.32);
+        const lx = side * 0.3;
+        spectatorDummy.position.set(sp.x + lx * cosYaw, sp.y + bounce + 1.12, sp.z - lx * sinYaw);
+        spectatorDummy.rotation.set(0, sp.yaw, -side * lift);
+        spectatorDummy.updateMatrix();
+        spectatorArms.setMatrixAt(i * 2 + k, spectatorDummy.matrix);
+      }
+    }
+    spectatorLegs.instanceMatrix.needsUpdate = true;
+    spectatorBodies.instanceMatrix.needsUpdate = true;
+    spectatorHeads.instanceMatrix.needsUpdate = true;
+    spectatorArms.instanceMatrix.needsUpdate = true;
+  }
+
+  // Fill the first set of matrices so the crowd is posed before the first update.
+  updateSpectators(new THREE.Vector3(1e9, 0, 1e9), 0);
+
+  // ---------------------------------------------------------------------------
   // Runtime helpers
   // ---------------------------------------------------------------------------
   const red = new THREE.Color(0xff2d1a);
@@ -643,8 +790,9 @@ export function buildWorld(scene: THREE.Scene, track: Track, world: RAPIER.World
   const off = new THREE.Color(0x000000);
 
   return {
-    update(camera, _carPosition, _dt) {
+    update(camera, carPosition, dt) {
       sky.position.copy(camera.position);
+      updateSpectators(carPosition, dt);
     },
     setGateLights(mode) {
       for (const mat of gateLights) {

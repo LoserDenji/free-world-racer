@@ -140,6 +140,10 @@ async function boot(): Promise<void> {
   const startPose = track.poseAtS(track.length - START_BACK, START_LATERAL);
   const car = new Car(scene, world, startPose);
   car.syncVisual();
+  // The player car lives on its own layer so it can be masked out of motion blur.
+  const CAR_LAYER = 1;
+  car.group.traverse((o) => o.layers.set(CAR_LAYER));
+  camera.layers.enable(CAR_LAYER);
 
   menuTrackLength.textContent = `${(track.length / 1000).toFixed(2)} km`;
   menuCorners.textContent = String(track.corners.length);
@@ -162,6 +166,7 @@ async function boot(): Promise<void> {
     sceneTarget: THREE.WebGLRenderTarget;
     aoTarget: THREE.WebGLRenderTarget;
     blurTarget: THREE.WebGLRenderTarget;
+    carMaskTarget: THREE.WebGLRenderTarget;
     rw: number;
     rh: number;
     aoW: number;
@@ -190,13 +195,19 @@ async function boot(): Promise<void> {
       magFilter: THREE.LinearFilter,
       format: THREE.RGBAFormat,
     });
-    return { sceneTarget, aoTarget, blurTarget, rw, rh, aoW, aoH };
+    const carMaskTarget = new THREE.WebGLRenderTarget(rw, rh, {
+      minFilter: THREE.LinearFilter,
+      magFilter: THREE.LinearFilter,
+      format: THREE.RGBAFormat,
+    });
+    return { sceneTarget, aoTarget, blurTarget, carMaskTarget, rw, rh, aoW, aoH };
   };
 
   const disposeAOTargets = (t: AOTargets): void => {
     t.sceneTarget.dispose();
     t.aoTarget.dispose();
     t.blurTarget.dispose();
+    t.carMaskTarget.dispose();
   };
 
   let aoTargets = makeAOTargets(window.innerWidth, window.innerHeight);
@@ -330,10 +341,13 @@ async function boot(): Promise<void> {
     depthTest: false,
   });
 
+  const carMaskMaterial = new THREE.MeshBasicMaterial({ color: 0xffffff, fog: false });
+
   const compositeMaterial = new THREE.ShaderMaterial({
     uniforms: {
       tColor: { value: aoTargets.sceneTarget.texture },
       tAO: { value: aoTargets.aoTarget.texture },
+      tCarMask: { value: aoTargets.carMaskTarget.texture },
       strength: { value: 0.45 },
       blurCenter: { value: new THREE.Vector2(0.5, 0.5) },
       blurDir: { value: new THREE.Vector2(0, 0) },
@@ -349,13 +363,15 @@ async function boot(): Promise<void> {
     fragmentShader: /* glsl */ `
       uniform sampler2D tColor;
       uniform sampler2D tAO;
+      uniform sampler2D tCarMask;
       uniform float strength;
       uniform vec2 blurCenter;
       uniform vec2 blurDir;
       uniform float blurStrength;
       varying vec2 vUv;
       void main() {
-        vec3 color;
+        vec3 sharp = texture2D(tColor, vUv).rgb;
+        vec3 color = sharp;
         if (blurStrength > 0.0005) {
           // Motion blur: samples smear away from the focus point, along the motion direction.
           const int BLUR_SAMPLES = 10;
@@ -363,17 +379,18 @@ async function boot(): Promise<void> {
           float len = length(dir);
           vec2 d = len > 0.0001 ? dir / len : normalize(vUv - blurCenter);
           vec2 delta = d * blurStrength * (0.35 + 0.65 * length(vUv - blurCenter));
-          color = vec3(0.0);
+          vec3 blurred = vec3(0.0);
           float wsum = 0.0;
           for (int i = 0; i < BLUR_SAMPLES; i++) {
             float t = float(i) / float(BLUR_SAMPLES - 1) - 0.5;
             float w = 1.0 - abs(t) * 0.9;
-            color += texture2D(tColor, clamp(vUv + delta * t, 0.0, 1.0)).rgb * w;
+            blurred += texture2D(tColor, clamp(vUv + delta * t, 0.0, 1.0)).rgb * w;
             wsum += w;
           }
-          color /= wsum;
-        } else {
-          color = texture2D(tColor, vUv).rgb;
+          blurred /= wsum;
+          // Keep the player car sharp: the mask is white where only the car was drawn.
+          float keep = texture2D(tCarMask, vUv).r;
+          color = mix(blurred, sharp, keep);
         }
         float ao = texture2D(tAO, vUv).r;
         float factor = mix(1.0, ao, strength);
@@ -1236,6 +1253,7 @@ async function boot(): Promise<void> {
     blurMaterial.uniforms.depthSize.value.set(aoTargets.rw, aoTargets.rh);
     compositeMaterial.uniforms.tColor.value = aoTargets.sceneTarget.texture;
     compositeMaterial.uniforms.tAO.value = aoTargets.aoTarget.texture;
+    compositeMaterial.uniforms.tCarMask.value = aoTargets.carMaskTarget.texture;
   }
   window.addEventListener('resize', onResize);
 
@@ -1299,12 +1317,32 @@ async function boot(): Promise<void> {
     updateCamera(dt, false);
     env.update(camera, car.position, dt);
     updateHud();
-    updateMotionBlur(dt);
+    renderFrame(dt, false);
+  }
+
+  /** Draw one frame: scene, AO, motion blur and the player-car mask. */
+  function renderFrame(blurDt: number, forceBlur: boolean): void {
+    updateMotionBlur(blurDt, forceBlur);
 
     // Render the scene into a buffer so ambient occlusion can read its depth.
     renderer.setRenderTarget(aoTargets.sceneTarget);
     renderer.clear();
     renderer.render(scene, camera);
+
+    // Draw only the player car into a white-on-black mask so blur can skip it.
+    if (compositeMaterial.uniforms.blurStrength.value > 0.0005) {
+      const bg = scene.background;
+      const mask = camera.layers.mask;
+      scene.background = null;
+      scene.overrideMaterial = carMaskMaterial;
+      camera.layers.set(CAR_LAYER);
+      renderer.setRenderTarget(aoTargets.carMaskTarget);
+      renderer.clear();
+      renderer.render(scene, camera);
+      camera.layers.mask = mask;
+      scene.overrideMaterial = null;
+      scene.background = bg;
+    }
 
     // Ambient occlusion at half resolution.
     ssaoMaterial.uniforms.tDepth.value = aoTargets.sceneTarget.depthTexture;
@@ -1403,36 +1441,7 @@ async function boot(): Promise<void> {
             updateCamera(0, true);
             env.update(camera, car.position, 0);
             updateHud();
-            // Use the same full pipeline as animate() for motion blur and AO.
-            renderer.setRenderTarget(aoTargets.sceneTarget);
-            renderer.clear();
-            renderer.render(scene, camera);
-            ssaoMaterial.uniforms.tDepth.value = aoTargets.sceneTarget.depthTexture;
-            ssaoMaterial.uniforms.depthSize.value.set(aoTargets.rw, aoTargets.rh);
-            ssaoMaterial.uniforms.cameraInverse.value = camera.projectionMatrixInverse;
-            ssaoMaterial.uniforms.cameraProj.value = camera.projectionMatrix;
-            ssaoMaterial.uniforms.cameraNear.value = camera.near;
-            ssaoMaterial.uniforms.cameraFar.value = camera.far;
-            quad.material = ssaoMaterial;
-            renderer.setRenderTarget(aoTargets.aoTarget);
-            renderer.render(quad, quadCam);
-            blurMaterial.uniforms.tAO.value = aoTargets.aoTarget.texture;
-            blurMaterial.uniforms.tDepth.value = aoTargets.sceneTarget.depthTexture;
-            blurMaterial.uniforms.depthSize.value.set(aoTargets.rw, aoTargets.rh);
-            blurMaterial.uniforms.direction.value.set(1 / aoTargets.aoW, 0);
-            quad.material = blurMaterial;
-            renderer.setRenderTarget(aoTargets.blurTarget);
-            renderer.render(quad, quadCam);
-            blurMaterial.uniforms.tAO.value = aoTargets.blurTarget.texture;
-            blurMaterial.uniforms.direction.value.set(0, 1 / aoTargets.aoH);
-            renderer.setRenderTarget(aoTargets.aoTarget);
-            renderer.render(quad, quadCam);
-            updateMotionBlur(0, true);
-            compositeMaterial.uniforms.tColor.value = aoTargets.sceneTarget.texture;
-            compositeMaterial.uniforms.tAO.value = aoTargets.aoTarget.texture;
-            quad.material = compositeMaterial;
-            renderer.setRenderTarget(null);
-            renderer.render(quad, quadCam);
+            renderFrame(0, true);
           }
           return {
             state,
