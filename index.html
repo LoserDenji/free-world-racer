@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <meta name="theme-color" content="#141018" />
+    <meta name="theme-color" content="#0a0716" />
     <meta
       name="description"
       content="Free World Racer: a golden-hour 3D car game built with Three.js and Rapier. One road, one car, one follow camera."
@@ -24,6 +24,10 @@
           <div class="stat-grid">
             <div><span class="label">Best</span><span class="value mono" id="hud-best">--:--.--</span></div>
             <div><span class="label">Last</span><span class="value mono" id="hud-last">--:--.--</span></div>
+            <div class="pos-row">
+              <span class="label">Place</span>
+              <span class="value mono" id="hud-pos"><b>1</b><i>st</i><small>/10</small></span>
+            </div>
           </div>
         </div>
 
@@ -50,9 +54,9 @@
             <svg viewBox="0 0 220 220" aria-hidden="true">
               <defs>
                 <linearGradient id="gauge-gradient" x1="0%" y1="100%" x2="100%" y2="0%">
-                  <stop offset="0%" stop-color="#ffb648" />
-                  <stop offset="55%" stop-color="#ff6a2b" />
-                  <stop offset="100%" stop-color="#ff3d2e" />
+                  <stop offset="0%" stop-color="#33f5ff" />
+                  <stop offset="55%" stop-color="#b06bff" />
+                  <stop offset="100%" stop-color="#ff3df2" />
                 </linearGradient>
               </defs>
               <circle class="gauge-track" cx="110" cy="110" r="88" transform="rotate(135 110 110)" />
@@ -182,6 +186,14 @@
             <div>
               <span class="label">Top speed</span>
               <b class="mono"><span id="result-top">0</span> <small>km/h</small></b>
+            </div>
+            <div>
+              <span class="label">Finish place</span>
+              <b class="mono" id="result-place">1st <small>of 10</small></b>
+            </div>
+            <div>
+              <span class="label">Best place</span>
+              <b class="mono" id="result-best-place">1st <small>of 10</small></b>
             </div>
           </div>
           <ol class="lap-list" id="result-laps"></ol>
