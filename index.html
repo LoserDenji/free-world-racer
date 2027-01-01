@@ -49,6 +49,11 @@
           <span><kbd>P</kbd> Pause</span>
         </div>
 
+        <div id="minimap" class="minimap panel" aria-hidden="true">
+          <canvas id="minimap-canvas" width="360" height="360"></canvas>
+          <span class="minimap-label">GPS</span>
+        </div>
+
         <div class="hud-right">
           <div class="gauge">
             <svg viewBox="0 0 220 220" aria-hidden="true">
@@ -111,7 +116,7 @@
             3 Laps
           </div>
           <h1 class="title"><span>Free World</span><em>Racer</em></h1>
-          <p class="lede">One road. One car. A golden-hour sprint around the island.</p>
+          <p class="lede">One road. One car. A new random circuit every time the game loads.</p>
           <div class="menu-actions">
             <button id="btn-start" class="btn btn-primary" type="button">
               <span>Start race</span>

@@ -155,10 +155,41 @@ export class Track {
   readonly halfWidth = ROAD_HALF_WIDTH;
   readonly wallOffset = WALL_OFFSET;
   readonly corners: Corner[];
+  /** Seed used to build this track. Add ?seed=N to the URL to replay one. */
+  readonly seed: number;
 
   private readonly coarse: TrackSample[];
+  private readonly radius: number;
+  private readonly waves: { k: number; amp: number; phase: number }[];
+  private startTheta = 0;
 
-  constructor() {
+  constructor(seed?: number) {
+    let resolved = seed;
+    if (resolved === undefined) {
+      try {
+        const q = new URLSearchParams(location.search).get('seed');
+        if (q !== null && q !== '') {
+          const n = Number.parseInt(q, 10);
+          if (Number.isFinite(n)) resolved = n;
+        }
+      } catch {
+        // No URL search available (for example in a worker). Use a random seed.
+      }
+    }
+    this.seed = resolved === undefined ? Math.floor(Math.random() * 0x100000000) : resolved >>> 0;
+    const rng = makeRng(this.seed || 1);
+    // A closed loop made of a base radius plus a few random waves. The wave
+    // sizes stay small enough that the road never crosses itself.
+    this.radius = 160 + rng() * 35;
+    const specs: [number, number][] = [
+      [2, 24 + rng() * 14],
+      [3, 14 + rng() * 10],
+      [4, rng() * 12],
+      [5, rng() * 7],
+    ];
+    this.waves = specs.map(([k, amp]) => ({ k, amp, phase: rng() * TAU }));
+    this.startTheta = this.findStartTheta();
+
     for (let i = 0; i < this.count; i++) {
       const t = i / this.count;
       const p = this.centerAt(t);
@@ -193,15 +224,44 @@ export class Track {
     this.corners = this.findCorners();
   }
 
+  /** Point on the base loop at angle theta, before the start-line rotation. */
+  private rawCenterAt(theta: number): Vec2 {
+    let r = this.radius;
+    for (const w of this.waves) r += w.amp * Math.sin(w.k * theta + w.phase);
+    return { x: r * Math.cos(theta), z: r * Math.sin(theta) };
+  }
+
+  /**
+   * Pick the straightest part of the loop for the start line. The grid needs a
+   * clean straight on both sides of s = 0.
+   */
+  private findStartTheta(): number {
+    const span = 0.04 * TAU;
+    let best = 0;
+    let bestBend = Infinity;
+    const steps = 128;
+    for (let i = 0; i < steps; i++) {
+      const theta = (i / steps) * TAU;
+      const a = this.rawCenterAt(theta - span);
+      const p = this.rawCenterAt(theta);
+      const b = this.rawCenterAt(theta + span);
+      let before = Math.atan2(p.x - a.x, p.z - a.z);
+      let after = Math.atan2(b.x - p.x, b.z - p.z);
+      let bend = after - before;
+      if (bend > Math.PI) bend -= TAU;
+      if (bend < -Math.PI) bend += TAU;
+      if (Math.abs(bend) < bestBend) {
+        bestBend = Math.abs(bend);
+        best = theta;
+      }
+    }
+    return best;
+  }
+
   /** Center line of the single closed road. */
   private centerAt(t: number): Vec2 {
-    const theta = mod(t, 1) * TAU;
-    const r =
-      180 +
-      30 * Math.sin(2 * theta + 0.5) +
-      16 * Math.sin(3 * theta + 1.1) +
-      6 * Math.cos(5 * theta + 0.2);
-    return { x: r * Math.cos(theta), z: r * Math.sin(theta) };
+    const theta = mod(t, 1) * TAU + this.startTheta;
+    return this.rawCenterAt(theta);
   }
 
   /** Smallest distance from a world point to the road center line. */
@@ -319,7 +379,7 @@ export class Track {
       const lac = Math.hypot(acx, acz);
       // Circumradius of the triangle A-B-C; large when the road is nearly straight.
       const radius = (lab * lbc * lac) / Math.max(2 * area, 1e-6);
-      if (radius > 112 || area < 1e-4) continue;
+      if (radius > 135 || area < 1e-4) continue;
 
       let dYaw = C.yaw - A.yaw;
       if (dYaw > Math.PI) dYaw -= TAU;

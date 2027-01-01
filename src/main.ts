@@ -150,6 +150,116 @@ async function boot(): Promise<void> {
   $('hud-laps').textContent = String(TOTAL_LAPS);
 
   // ---------------------------------------------------------------------------
+  // Minimap / GPS: the whole track outline, the player and the rivals.
+  // ---------------------------------------------------------------------------
+  const minimapCanvas = $<HTMLCanvasElement>('minimap-canvas');
+  const minimapCtx = minimapCanvas.getContext('2d')!;
+  const MM_SIZE = 360;
+  const MM_PAD = 40;
+  const mm = (() => {
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minZ = Infinity;
+    let maxZ = -Infinity;
+    for (const s of track.samples) {
+      if (s.x < minX) minX = s.x;
+      if (s.x > maxX) maxX = s.x;
+      if (s.z < minZ) minZ = s.z;
+      if (s.z > maxZ) maxZ = s.z;
+    }
+    const span = Math.max(maxX - minX, maxZ - minZ, 1);
+    return {
+      scale: (MM_SIZE - MM_PAD * 2) / span,
+      cx: (minX + maxX) / 2,
+      cz: (minZ + maxZ) / 2,
+    };
+  })();
+  const mmX = (x: number): number => MM_SIZE / 2 + (x - mm.cx) * mm.scale;
+  const mmY = (z: number): number => MM_SIZE / 2 + (z - mm.cz) * mm.scale;
+
+  // The track outline never changes, so draw it once into a small layer.
+  const mmLayer = document.createElement('canvas');
+  mmLayer.width = MM_SIZE;
+  mmLayer.height = MM_SIZE;
+  {
+    const ctx = mmLayer.getContext('2d')!;
+    const tracePath = (): void => {
+      ctx.beginPath();
+      for (let i = 0; i < track.samples.length; i += 2) {
+        const smp = track.samples[i];
+        const x = mmX(smp.x);
+        const y = mmY(smp.z);
+        if (i === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.closePath();
+    };
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
+    tracePath();
+    ctx.strokeStyle = 'rgba(51, 245, 255, 0.2)';
+    ctx.lineWidth = 16;
+    ctx.stroke();
+    tracePath();
+    ctx.strokeStyle = 'rgba(8, 5, 22, 0.95)';
+    ctx.lineWidth = 10;
+    ctx.stroke();
+    tracePath();
+    ctx.strokeStyle = 'rgba(51, 245, 255, 0.85)';
+    ctx.lineWidth = 2.4;
+    ctx.stroke();
+
+    // Start / finish tick across the road at s = 0.
+    const a = track.pointAtS(0, -(track.halfWidth + 2));
+    const b = track.pointAtS(0, track.halfWidth + 2);
+    ctx.beginPath();
+    ctx.moveTo(mmX(a[0]), mmY(a[2]));
+    ctx.lineTo(mmX(b[0]), mmY(b[2]));
+    ctx.strokeStyle = '#f3eaff';
+    ctx.lineWidth = 4;
+    ctx.stroke();
+  }
+
+  function drawMinimap(): void {
+    if (hudEl.classList.contains('is-hidden')) return;
+    const ctx = minimapCtx;
+    ctx.clearRect(0, 0, MM_SIZE, MM_SIZE);
+    ctx.drawImage(mmLayer, 0, 0);
+
+    // Rivals as pink dots.
+    for (const r of rivals) {
+      const p = track.pointAtS(r.progress, 0);
+      ctx.beginPath();
+      ctx.arc(mmX(p[0]), mmY(p[2]), 5, 0, Math.PI * 2);
+      ctx.fillStyle = '#ff3df2';
+      ctx.fill();
+    }
+
+    // Player as a bright arrow that points along the car's heading.
+    const px = mmX(car.position.x);
+    const py = mmY(car.position.z);
+    const heading = Math.atan2(car.forward.z, car.forward.x);
+    ctx.save();
+    ctx.translate(px, py);
+    ctx.rotate(heading);
+    ctx.shadowColor = 'rgba(51, 245, 255, 0.95)';
+    ctx.shadowBlur = 12;
+    ctx.beginPath();
+    ctx.moveTo(15, 0);
+    ctx.lineTo(-9, 9);
+    ctx.lineTo(-4, 0);
+    ctx.lineTo(-9, -9);
+    ctx.closePath();
+    ctx.fillStyle = '#f3eaff';
+    ctx.fill();
+    ctx.shadowBlur = 0;
+    ctx.lineWidth = 2.2;
+    ctx.strokeStyle = '#33f5ff';
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // ---------------------------------------------------------------------------
   // Ambient occlusion post-processing targets
   // ---------------------------------------------------------------------------
   const AO_SAMPLES = 16;
@@ -1317,6 +1427,7 @@ async function boot(): Promise<void> {
     updateCamera(dt, false);
     env.update(camera, car.position, dt);
     updateHud();
+    drawMinimap();
     renderFrame(dt, false);
   }
 
@@ -1399,6 +1510,7 @@ async function boot(): Promise<void> {
           rivalLead: rivals.map((r) => +(r.progress - playerRaceDist()).toFixed(1)),
           forward: { x: car.forward.x, z: car.forward.z },
           trackLength: track.length,
+          trackSeed: track.seed,
           corners: track.corners,
           car: { x: car.position.x, y: car.position.y, z: car.position.z },
           upY: car.up.y,
