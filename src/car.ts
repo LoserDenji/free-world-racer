@@ -29,7 +29,7 @@ const WHEELBASE = 2.72;
 // Engine force is applied to each rear wheel.
 const ENGINE_FORCE = 2300;
 const REVERSE_FORCE = 1250;
-const TOP_SPEED = 49; // m/s (~176 km/h)
+const TOP_SPEED = 98; // m/s (~353 km/h). Same engine force, so the launch pull is unchanged.
 const REVERSE_SPEED = 13; // m/s
 const BRAKE_FORCE = 52;
 const IDLE_BRAKE = 55;

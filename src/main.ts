@@ -38,11 +38,11 @@ function formatTime(t: number): string {
 function gearFor(speed: number, kmh: number): string {
   if (speed < -0.5) return 'R';
   if (kmh < 1) return 'N';
-  if (kmh < 28) return '1';
-  if (kmh < 55) return '2';
-  if (kmh < 85) return '3';
-  if (kmh < 115) return '4';
-  if (kmh < 145) return '5';
+  if (kmh < 56) return '1';
+  if (kmh < 110) return '2';
+  if (kmh < 170) return '3';
+  if (kmh < 230) return '4';
+  if (kmh < 290) return '5';
   return '6';
 }
 
@@ -514,7 +514,7 @@ async function boot(): Promise<void> {
   const quad = new THREE.Mesh(quadGeo, ssaoMaterial);
 
   // Motion blur state. The amount eases toward a value scaled by the real speed.
-  const BLUR_TOP_SPEED = 49; // m/s, matches the car's top speed
+  const BLUR_TOP_SPEED = 98; // m/s, matches the car's top speed
   const BLUR_START = 0.22; // fraction of top speed below which the blur stays off
   const BLUR_MAX = 0.055; // max UV smear at top speed
   const reducedMotion =
@@ -716,10 +716,9 @@ async function boot(): Promise<void> {
     [0x1e0e2e, 0xc07dff],
     [0x1c1a10, 0xffe14a],
   ];
-  // Straight-line speed (m/s) for each rival, slowest to fastest. Tuned so lap
-  // times run from about 50 s down to about 38 s: a clean player race can win,
-  // but the front cars are close enough to trade places.
-  const RIVAL_CRUISE = [31.8, 33.0, 34.2, 35.4, 36.6, 37.8, 39.0, 40.2, 41.4];
+  // Straight-line speed (m/s) for each rival, slowest to fastest. Scaled with
+  // the player's doubled top speed so the race stays close.
+  const RIVAL_CRUISE = [63.6, 66.0, 68.4, 70.8, 73.2, 75.6, 78.0, 80.4, 82.8];
 
   function resetField(): void {
     if (rivals.length === 0) {
@@ -846,7 +845,7 @@ async function boot(): Promise<void> {
     if (kmh !== hudCache.speed) {
       hudCache.speed = kmh;
       hudSpeed.textContent = String(kmh);
-      const frac = clamp(kmh / 180, 0, 1);
+      const frac = clamp(kmh / 360, 0, 1);
       gaugeFill.style.strokeDashoffset = String(GAUGE_ARC * (1 - frac));
     }
 
@@ -1124,7 +1123,7 @@ async function boot(): Promise<void> {
 
     if (state === 'racing' || state === 'countdown' || state === 'loading') {
       // Chase camera. Yaw follows the car's heading, with a speed-based pull-back.
-      const speedN = clamp(Math.abs(car.speed) / 49, 0, 1.15);
+      const speedN = clamp(Math.abs(car.speed) / 98, 0, 1.15);
       const targetYaw = Math.atan2(f.x, f.z);
       const dist = 7.0 + speedN * 2.0;
       const height = 2.85 + speedN * 0.9;
