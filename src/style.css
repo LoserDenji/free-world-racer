@@ -2,14 +2,8 @@
   --font-display: 'Barlow Condensed', 'Arial Narrow', Impact, sans-serif;
   --font-body: 'Inter', system-ui, -apple-system, 'Segoe UI', sans-serif;
   --cream: #f3eaff;
-  --ink: #0a0716;
   --accent: #ff3df2;
   --accent-2: #33f5ff;
-  --cyan: #33f5ff;
-  --magenta: #ff3df2;
-  --violet: #8b5cff;
-  --red: #ff3b6b;
-  --glass: rgba(14, 9, 30, 0.6);
   --line: rgba(170, 150, 255, 0.2);
 }
 
@@ -279,16 +273,14 @@ kbd {
   letter-spacing: -0.005em;
   text-transform: uppercase;
   color: var(--cream);
-  text-shadow: 0 14px 44px rgba(0, 0, 0, 0.4);
+  text-shadow:
+    0 0 26px rgba(51, 245, 255, 0.35),
+    0 14px 44px rgba(0, 0, 0, 0.4);
 }
 
 .title span,
 .title em {
   display: block;
-}
-
-.title {
-  text-shadow: 0 0 26px rgba(51, 245, 255, 0.35), 0 14px 44px rgba(0, 0, 0, 0.4);
 }
 
 .title em {
@@ -802,9 +794,10 @@ kbd {
   overflow: auto;
   padding: clamp(26px, 3.4vw, 42px);
   border-radius: 28px;
-  background: linear-gradient(160deg, rgba(33, 34, 45, 0.97), rgba(15, 16, 23, 0.97));
-  border: 1px solid rgba(255, 255, 255, 0.13);
+  background: linear-gradient(160deg, rgba(28, 17, 54, 0.97), rgba(12, 8, 28, 0.97));
+  border: 1px solid rgba(51, 245, 255, 0.25);
   box-shadow:
+    0 0 40px rgba(255, 61, 242, 0.14),
     0 34px 90px rgba(0, 0, 0, 0.55),
     inset 0 1px 0 rgba(255, 255, 255, 0.08);
   animation: card-in 0.45s cubic-bezier(0.16, 1, 0.3, 1) both;
@@ -848,6 +841,7 @@ kbd {
   font: italic 800 clamp(3rem, 6vw, 4.4rem) / 0.85 var(--font-display);
   letter-spacing: 0.02em;
   color: var(--accent-2);
+  text-shadow: 0 0 22px rgba(51, 245, 255, 0.45);
 }
 
 .result-stats {
@@ -855,18 +849,6 @@ kbd {
   grid-template-columns: 1fr 1fr;
   gap: 12px;
   margin-bottom: 18px;
-}
-
-.card {
-  border-color: rgba(51, 245, 255, 0.25);
-  box-shadow:
-    0 0 40px rgba(255, 61, 242, 0.14),
-    0 34px 90px rgba(0, 0, 0, 0.55),
-    inset 0 1px 0 rgba(255, 255, 255, 0.08);
-}
-
-.result-total b {
-  text-shadow: 0 0 22px rgba(51, 245, 255, 0.45);
 }
 
 .result-stats > div {
