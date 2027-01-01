@@ -258,7 +258,7 @@ export class Car {
       spin.rotation.x = this.vehicle.wheelRotation(i) ?? 0;
     }
 
-    this.tailMat.emissiveIntensity = this.braking ? 6.5 : 1.7;
+    this.tailMat.emissiveIntensity = this.braking ? 7.5 : 2.2;
   }
 
   // ---------------------------------------------------------------------------
@@ -281,16 +281,20 @@ export class Car {
 
   private buildModel(): void {
     const paint = new THREE.MeshPhysicalMaterial({
-      color: 0xff5a1f,
-      roughness: 0.3,
-      metalness: 0.38,
+      color: 0x1c1247,
+      roughness: 0.22,
+      metalness: 0.55,
       clearcoat: 1,
-      clearcoatRoughness: 0.08,
+      clearcoatRoughness: 0.05,
+      emissive: 0x5a1ecc,
+      emissiveIntensity: 0.5,
     });
     const paintDark = new THREE.MeshStandardMaterial({
-      color: 0xc93f12,
-      roughness: 0.4,
-      metalness: 0.3,
+      color: 0x120c30,
+      roughness: 0.35,
+      metalness: 0.5,
+      emissive: 0x33107a,
+      emissiveIntensity: 0.35,
     });
     const carbon = new THREE.MeshStandardMaterial({
       color: 0x17191e,
@@ -298,34 +302,44 @@ export class Car {
       metalness: 0.35,
     });
     const glass = new THREE.MeshPhysicalMaterial({
-      color: 0x17304a,
-      roughness: 0.22,
-      metalness: 0.25,
-      clearcoat: 0.35,
-      clearcoatRoughness: 0.2,
+      color: 0x0a1e36,
+      roughness: 0.14,
+      metalness: 0.4,
+      clearcoat: 0.5,
+      clearcoatRoughness: 0.15,
       envMapIntensity: 0.1,
+      emissive: 0x0a3a55,
+      emissiveIntensity: 0.4,
     });
     const stripe = new THREE.MeshStandardMaterial({
-      color: 0xf7f2e8,
+      color: 0x0f0826,
       roughness: 0.4,
-      metalness: 0.15,
+      metalness: 0.2,
+      emissive: 0x33f5ff,
+      emissiveIntensity: 2.2,
     });
-    const tire = new THREE.MeshStandardMaterial({ color: 0x121316, roughness: 0.92 });
-    const rim = new THREE.MeshStandardMaterial({ color: 0xd4d8dd, roughness: 0.25, metalness: 0.9 });
-    const spoke = new THREE.MeshStandardMaterial({ color: 0x2c3036, roughness: 0.35, metalness: 0.8 });
+    const tire = new THREE.MeshStandardMaterial({ color: 0x0c0d12, roughness: 0.92 });
+    const rim = new THREE.MeshStandardMaterial({
+      color: 0x2b2f45,
+      roughness: 0.22,
+      metalness: 0.9,
+      emissive: 0x33f5ff,
+      emissiveIntensity: 1.3,
+    });
+    const spoke = new THREE.MeshStandardMaterial({ color: 0x1a1c28, roughness: 0.35, metalness: 0.8 });
     const headlight = new THREE.MeshStandardMaterial({
       color: 0xffffff,
-      emissive: 0xfff0c8,
-      emissiveIntensity: 2.4,
+      emissive: 0x9df6ff,
+      emissiveIntensity: 3.0,
       roughness: 0.25,
     });
     const tail = new THREE.MeshStandardMaterial({
-      color: 0x350707,
-      emissive: 0xff1f1f,
-      emissiveIntensity: 1.7,
+      color: 0x2a0518,
+      emissive: 0xff3df2,
+      emissiveIntensity: 2.2,
       roughness: 0.3,
     });
-    const exhaust = new THREE.MeshStandardMaterial({ color: 0x4b4e55, roughness: 0.3, metalness: 0.9 });
+    const exhaust = new THREE.MeshStandardMaterial({ color: 0x3a3d4e, roughness: 0.3, metalness: 0.9 });
     this.materials = { paint, paintDark, carbon, glass, stripe, tire, rim, spoke, headlight, tail, exhaust };
 
     const g = this.group;
@@ -416,7 +430,7 @@ export class Car {
     // Headlights: two spotlights attached to the car so they follow it.
     // Each points slightly down to form a bright pool on the road.
     for (const x of [-0.55, 0.55]) {
-      const light = new THREE.SpotLight(0xfff2d8, 220, 120, 0.45, 0.5, 1.0);
+      const light = new THREE.SpotLight(0x9df6ff, 220, 120, 0.45, 0.5, 1.0);
       light.decay = 1.1;
       light.position.set(x, 0.28, 2.0);
       const target = new THREE.Object3D();
