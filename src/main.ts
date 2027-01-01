@@ -442,7 +442,6 @@ async function boot(): Promise<void> {
   let lapsCompleted = 0;
   let bestLap = Infinity;
   let topSpeedKmh = 0;
-  let bestPlace = 1;
   let wrongWayT = 0;
   let flipT = 0;
   let wrongShown = false;
@@ -470,11 +469,10 @@ async function boot(): Promise<void> {
     speed: number;
     /** Speed the rival likes to hold on a straight (m/s). */
     cruise: number;
-    /** How much the rival is slowed by a given turn amount. */
-    grip: number;
     mesh: THREE.Group;
   }
   const rivals: Rival[] = [];
+  let bestPlace = FIELD_SIZE;
 
   function ordinal(n: number): string {
     const rem100 = n % 100;
@@ -504,6 +502,12 @@ async function boot(): Promise<void> {
     return ahead + 1;
   }
 
+  // Materials and geometry shared by every rival car.
+  const RIVAL_DARK = new THREE.MeshStandardMaterial({ color: 0x0e0c1a, roughness: 0.6, metalness: 0.3 });
+  const RIVAL_HEADLIGHT = new THREE.MeshBasicMaterial({ color: 0x9df6ff });
+  const RIVAL_TAIL = new THREE.MeshBasicMaterial({ color: 0xff2a6d });
+  const RIVAL_WHEEL = new THREE.CylinderGeometry(0.36, 0.36, 0.28, 12).rotateZ(Math.PI / 2);
+
   /** Build one rival car: a small, cheap low-poly racer in neon colors. */
   function buildRivalMesh(bodyColor: number, glowColor: number, index: number): THREE.Group {
     const g = new THREE.Group();
@@ -520,18 +524,16 @@ async function boot(): Promise<void> {
       emissiveIntensity: 2.4,
       roughness: 0.3,
     });
-    const darkMat = new THREE.MeshStandardMaterial({ color: 0x0e0c1a, roughness: 0.6, metalness: 0.3 });
-    const tailMat = new THREE.MeshBasicMaterial({ color: 0xff2a6d });
 
     const body = new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.5, 3.6), bodyMat);
     body.position.y = 0.42;
     g.add(body);
-    const cabin = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.42, 1.7), darkMat);
-    cabin.position.set(0, 0.86, -0.15);
-    g.add(cabin);
     const nose = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.2, 0.7), bodyMat);
     nose.position.set(0, 0.2, 1.75);
     g.add(nose);
+    const cabin = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.42, 1.7), RIVAL_DARK);
+    cabin.position.set(0, 0.86, -0.15);
+    g.add(cabin);
     // Glow strips along the sides and the roof edge.
     for (const x of [-0.87, 0.87]) {
       const strip = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.08, 3.2), glowMat);
@@ -541,26 +543,24 @@ async function boot(): Promise<void> {
     const roof = new THREE.Mesh(new THREE.BoxGeometry(1.34, 0.05, 0.3), glowMat);
     roof.position.set(0, 1.08, -0.15);
     g.add(roof);
-    // Headlights and tail light bar.
+    // Headlights, tail light bar and rear wing.
     for (const x of [-0.55, 0.55]) {
-      const hl = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.1, 0.05), new THREE.MeshBasicMaterial({ color: 0x9df6ff }));
+      const hl = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.1, 0.05), RIVAL_HEADLIGHT);
       hl.position.set(x, 0.42, 1.82);
       g.add(hl);
     }
-    const tail = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.08, 0.05), tailMat);
+    const tail = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.08, 0.05), RIVAL_TAIL);
     tail.position.set(0, 0.5, -1.82);
     g.add(tail);
-    // Rear wing.
-    const wing = new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.06, 0.34), darkMat);
+    const wing = new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.06, 0.34), RIVAL_DARK);
     wing.position.set(0, 0.92, -1.62);
     g.add(wing);
     for (const x of [-0.6, 0.6]) {
-      const post = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.3, 0.1), darkMat);
+      const post = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.3, 0.1), RIVAL_DARK);
       post.position.set(x, 0.76, -1.62);
       g.add(post);
     }
     // Wheels.
-    const wheelGeo = new THREE.CylinderGeometry(0.36, 0.36, 0.28, 12).rotateZ(Math.PI / 2);
     const wheelMat = new THREE.MeshStandardMaterial({
       color: 0x0b0b12,
       roughness: 0.8,
@@ -569,7 +569,7 @@ async function boot(): Promise<void> {
     });
     for (const x of [-0.84, 0.84]) {
       for (const z of [1.2, -1.2]) {
-        const wheel = new THREE.Mesh(wheelGeo, wheelMat);
+        const wheel = new THREE.Mesh(RIVAL_WHEEL, wheelMat);
         wheel.position.set(x, 0.36, z);
         g.add(wheel);
       }
@@ -595,22 +595,19 @@ async function boot(): Promise<void> {
   const RIVAL_CRUISE = [31.8, 33.0, 34.2, 35.4, 36.6, 37.8, 39.0, 40.2, 41.4];
 
   function resetField(): void {
-    for (const r of rivals) scene.remove(r.mesh);
-    rivals.length = 0;
-    for (let i = 0; i < RIVAL_COUNT; i++) {
-      const [bodyColor, glowColor] = RIVAL_COLORS[i % RIVAL_COLORS.length];
-      const mesh = buildRivalMesh(bodyColor, glowColor, i);
-      scene.add(mesh);
-      // Clean two-wide grid, 5.5 m between rows. The fastest car (i = 8) starts
-      // on pole and the slowest (i = 0) starts at the back, nearest the player.
-      const row = Math.floor(i / 2);
-      rivals.push({
-        progress: -START_BACK + 8 + row * 5.5,
-        speed: 0,
-        cruise: RIVAL_CRUISE[i],
-        grip: 0.16 + ((i * 7) % 5) * 0.02,
-        mesh,
-      });
+    if (rivals.length === 0) {
+      for (let i = 0; i < RIVAL_COUNT; i++) {
+        const [bodyColor, glowColor] = RIVAL_COLORS[i];
+        const mesh = buildRivalMesh(bodyColor, glowColor, i);
+        scene.add(mesh);
+        rivals.push({ progress: 0, speed: 0, cruise: RIVAL_CRUISE[i], mesh });
+      }
+    }
+    // Clean two-wide grid, 5.5 m between rows. The fastest car (i = 8) starts
+    // on pole and the slowest (i = 0) starts at the back, nearest the player.
+    for (let i = 0; i < rivals.length; i++) {
+      rivals[i].progress = -START_BACK + 8 + Math.floor(i / 2) * 5.5;
+      rivals[i].speed = 0;
     }
     placeRivals(0);
   }
@@ -633,8 +630,8 @@ async function boot(): Promise<void> {
     }
   }
 
-  /** Move rivals along the road. Called from updateRace with the race dt. */
-  function updateRivals(dt: number, time: number): void {
+  /** Move rivals along the road by one race step. */
+  function updateRivals(dt: number): void {
     const dist = playerRaceDist();
     const finishDist = track.length * TOTAL_LAPS;
     for (let i = 0; i < rivals.length; i++) {
@@ -662,7 +659,7 @@ async function boot(): Promise<void> {
         r.speed = 0;
       }
     }
-    placeRivals(time);
+    placeRivals(raceTime);
   }
 
   const hudCache = {
@@ -1288,9 +1285,8 @@ async function boot(): Promise<void> {
 
     if (state === 'racing' && !paused) {
       updateRace(dt);
-      if (state === 'racing') updateRivals(dt, raceTime);
+      if (state === 'racing') updateRivals(dt);
     }
-    if (state === 'countdown' && !paused) placeRivals(0);
   }
 
   function animate(): void {
@@ -1362,7 +1358,6 @@ async function boot(): Promise<void> {
           speed: car.speed,
           place: playerPlace(),
           bestPlace,
-          rivalsAhead: rivals.filter((r) => r.progress > progress.lapProgress).length,
           rivalLead: rivals.map((r) => +(r.progress - playerRaceDist()).toFixed(1)),
           forward: { x: car.forward.x, z: car.forward.z },
           trackLength: track.length,

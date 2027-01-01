@@ -267,7 +267,6 @@ export class Car {
 
   private materials!: {
     paint: THREE.MeshPhysicalMaterial;
-    paintDark: THREE.MeshStandardMaterial;
     carbon: THREE.MeshStandardMaterial;
     glass: THREE.MeshPhysicalMaterial;
     stripe: THREE.MeshStandardMaterial;
@@ -288,13 +287,6 @@ export class Car {
       clearcoatRoughness: 0.05,
       emissive: 0x5a1ecc,
       emissiveIntensity: 0.5,
-    });
-    const paintDark = new THREE.MeshStandardMaterial({
-      color: 0x120c30,
-      roughness: 0.35,
-      metalness: 0.5,
-      emissive: 0x33107a,
-      emissiveIntensity: 0.35,
     });
     const carbon = new THREE.MeshStandardMaterial({
       color: 0x17191e,
@@ -340,7 +332,7 @@ export class Car {
       roughness: 0.3,
     });
     const exhaust = new THREE.MeshStandardMaterial({ color: 0x3a3d4e, roughness: 0.3, metalness: 0.9 });
-    this.materials = { paint, paintDark, carbon, glass, stripe, tire, rim, spoke, headlight, tail, exhaust };
+    this.materials = { paint, carbon, glass, stripe, tire, rim, spoke, headlight, tail, exhaust };
 
     const g = this.group;
 
