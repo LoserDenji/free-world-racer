@@ -489,11 +489,17 @@ async function boot(): Promise<void> {
     return `<b>${n}</b><i>${ordinal(n)}</i><small>/${FIELD_SIZE}</small>`;
   }
 
+  /** Total distance the player has driven in this race (counts all laps). */
+  function playerRaceDist(): number {
+    return lapsCompleted * track.length + progress.lapProgress;
+  }
+
   /** Current race place of the player: 1 + rivals that are ahead on the road. */
   function playerPlace(): number {
+    const dist = playerRaceDist();
     let ahead = 0;
     for (const r of rivals) {
-      if (r.progress > progress.lapProgress) ahead++;
+      if (r.progress > dist) ahead++;
     }
     return ahead + 1;
   }
@@ -583,6 +589,10 @@ async function boot(): Promise<void> {
     [0x1e0e2e, 0xc07dff],
     [0x1c1a10, 0xffe14a],
   ];
+  // Straight-line speed (m/s) for each rival, slowest to fastest. Tuned so lap
+  // times run from about 50 s down to about 38 s: a clean player race can win,
+  // but the front cars are close enough to trade places.
+  const RIVAL_CRUISE = [31.8, 33.0, 34.2, 35.4, 36.6, 37.8, 39.0, 40.2, 41.4];
 
   function resetField(): void {
     for (const r of rivals) scene.remove(r.mesh);
@@ -591,11 +601,13 @@ async function boot(): Promise<void> {
       const [bodyColor, glowColor] = RIVAL_COLORS[i % RIVAL_COLORS.length];
       const mesh = buildRivalMesh(bodyColor, glowColor, i);
       scene.add(mesh);
-      // Staggered grid: row i sits i*4 m ahead, alternating lane sides.
+      // Clean two-wide grid, 5.5 m between rows. The fastest car (i = 8) starts
+      // on pole and the slowest (i = 0) starts at the back, nearest the player.
+      const row = Math.floor(i / 2);
       rivals.push({
-        progress: -START_BACK + 4 + i * 4,
+        progress: -START_BACK + 8 + row * 5.5,
         speed: 0,
-        cruise: 27 + (i % 5) * 1.8 + (i % 3) * 0.6,
+        cruise: RIVAL_CRUISE[i],
         grip: 0.16 + ((i * 7) % 5) * 0.02,
         mesh,
       });
@@ -623,7 +635,10 @@ async function boot(): Promise<void> {
 
   /** Move rivals along the road. Called from updateRace with the race dt. */
   function updateRivals(dt: number, time: number): void {
-    for (const r of rivals) {
+    const dist = playerRaceDist();
+    const finishDist = track.length * TOTAL_LAPS;
+    for (let i = 0; i < rivals.length; i++) {
+      const r = rivals[i];
       // Curvature ahead slows the rival, like a driver easing off in a corner.
       const s = ((r.progress % track.length) + track.length) % track.length;
       const f0 = track.frameAtS(s);
@@ -633,13 +648,19 @@ async function boot(): Promise<void> {
       if (bend < -Math.PI) bend += 2 * Math.PI;
       const cornerFactor = 1 / (1 + Math.abs(bend) * 4.2);
       // Gentle rubber-band: rivals ease off when far ahead, push when far behind.
-      const gap = r.progress - progress.lapProgress;
-      const band = clamp(1 - gap * 0.004, 0.86, 1.12);
+      const gap = r.progress - dist;
+      const band = clamp(1 - gap * 0.0035, 0.85, 1.1);
       const target = r.cruise * cornerFactor * band;
-      r.speed += (target - r.speed) * (1 - Math.exp(-1.6 * dt));
+      // Realistic launch and braking: speed moves toward the target at a set rate.
+      const rate = target > r.speed ? 6.5 : 11;
+      r.speed += clamp(target - r.speed, -rate * dt, rate * dt);
       r.progress += r.speed * dt;
-      // Once a rival finishes the race it keeps cruising to stay visible.
-      if (r.progress > track.length * TOTAL_LAPS + 60) r.progress = track.length * TOTAL_LAPS + 60;
+      // After the finish each rival rolls to its own stop point, so they do not pile up.
+      const stopAt = finishDist + 25 + (RIVAL_COUNT - 1 - i) * 7;
+      if (r.progress >= stopAt) {
+        r.progress = stopAt;
+        r.speed = 0;
+      }
     }
     placeRivals(time);
   }
@@ -843,6 +864,7 @@ async function boot(): Promise<void> {
     resultBest.textContent = Number.isFinite(bestLap) ? formatTime(bestLap) : '--:--.--';
     resultTop.textContent = String(Math.round(topSpeedKmh));
     const place = playerPlace();
+    if (place < bestPlace) bestPlace = place;
     resultPlace.textContent = `${place}${ordinal(place)} of ${FIELD_SIZE}`;
     resultBestPlace.textContent = `${bestPlace}${ordinal(bestPlace)} of ${FIELD_SIZE}`;
     resultLaps.innerHTML = '';
@@ -1341,7 +1363,7 @@ async function boot(): Promise<void> {
           place: playerPlace(),
           bestPlace,
           rivalsAhead: rivals.filter((r) => r.progress > progress.lapProgress).length,
-          rivalLead: rivals.map((r) => +(r.progress - progress.lapProgress).toFixed(1)),
+          rivalLead: rivals.map((r) => +(r.progress - playerRaceDist()).toFixed(1)),
           forward: { x: car.forward.x, z: car.forward.z },
           trackLength: track.length,
           corners: track.corners,
